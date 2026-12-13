@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: poolup
+    runtime: node
+    buildCommand: "echo no build"
+    startCommand: node server.js
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: GOOGLE_SERVER_KEY, sync: false }
+      - { key: GOOGLE_BROWSER_KEY, sync: false }
