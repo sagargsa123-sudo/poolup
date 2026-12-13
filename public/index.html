@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111"><title>Poolup</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:15px system-ui,sans-serif;color:#111;background:#fff}
+#app{display:flex;flex-direction:column;height:100dvh}#map{flex:0 0 40%;background:#e5e7eb}
+#sheet{flex:1;overflow:auto;padding:14px 16px;border-radius:16px 16px 0 0;margin-top:-14px;background:#fff;position:relative;box-shadow:0 -4px 14px #0002}
+nav{display:flex;border-top:1px solid #ddd;padding-bottom:env(safe-area-inset-bottom)}nav button{flex:1;padding:14px;border:0;background:#fff;font-weight:600;color:#777}nav button.on{color:#111;border-top:3px solid #111}
+h3{margin:0 0 10px}input,select{width:100%;padding:12px;margin:4px 0;border:1px solid #ccc;border-radius:10px;font:inherit}
+button.p{width:100%;padding:14px;margin:8px 0;border:0;border-radius:10px;background:#111;color:#fff;font:600 15px system-ui}
+button.s{padding:10px 14px;border:1px solid #111;border-radius:10px;background:#fff;font-weight:600;margin:4px 4px 0 0}button.l{border:0;background:0;color:#2563eb;padding:4px 0}
+.ac div{padding:10px;border-bottom:1px solid #eee}.ac small,small{display:block;color:#777}
+.card{border:1px solid #ddd;border-radius:12px;padding:12px;margin:8px 0}.card b{font-size:17px}.pin{font:700 30px monospace;letter-spacing:6px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}.c{text-align:center}.m{padding:6px 10px;border-radius:12px;margin:4px 0;background:#eee;width:fit-content;max-width:85%}.m.me{background:#111;color:#fff;margin-left:auto}
+#auth{padding:28px 20px;max-width:420px;margin:auto}#toast{position:fixed;left:16px;right:16px;bottom:80px;background:#111;color:#fff;padding:12px;border-radius:10px;z-index:9}
+#modal{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;z-index:8}#modal>div{background:#fff;width:100%;padding:18px;border-radius:16px 16px 0 0}#modal a{display:block;padding:14px;margin:6px 0;border-radius:10px;background:#111;color:#fff;text-align:center;text-decoration:none}
+</style></head><body>
+<div id="auth" hidden>
+ <h2>Poolup</h2><p>Share rides across Bengaluru.</p>
+ <div id="s1"><input id="nm" placeholder="Your name" autocomplete="name"><input id="ph" placeholder="10-digit mobile" inputmode="numeric" maxlength="10"><button class="p" id="go1">Send code</button></div>
+ <div id="s2" hidden><p id="dev"></p><input id="cd" placeholder="6-digit code" inputmode="numeric" maxlength="6"><button class="p" id="go2">Verify</button></div>
+</div>
+<div id="app" hidden><div id="map"></div><div id="sheet"></div>
+ <nav><button data-t="ride">Ride</button><button data-t="drive">Drive</button><button data-t="me">Me</button></nav></div>
+<div id="toast" hidden></div><div id="modal" hidden></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let tok=localStorage.pu_tok||'',CFG={},S={tab:'ride',pk:null,dr:null,o:null,d:null,q:null,st:null,focus:'pk'};
+const toast=m=>{const t=$('#toast');t.textContent=m;t.hidden=0;clearTimeout(toast.h);toast.h=setTimeout(()=>t.hidden=1,3500)};
+async function api(p,b){const o={headers:{Authorization:'Bearer '+tok}};if(b!==undefined){o.method='POST';o.headers['Content-Type']='application/json';o.body=JSON.stringify(b)}
+ const r=await fetch('/api'+p,o),j=await r.json().catch(()=>({}));if(r.status===401&&tok)logout();if(!r.ok)throw new Error(j.error||'Something went wrong');return j}
+const dec=s=>{let i=0,la=0,ln=0,o=[];while(i<s.length){for(let k=0;k<2;k++){let r=0,sh=0,c;do{c=s.charCodeAt(i++)-63;r|=(c&31)<<sh;sh+=5}while(c>=32);const d=r&1?~(r>>1):r>>1;k?ln+=d:la+=d}o.push([la/1e5,ln/1e5])}return o};
+const sid=()=>S.sid||(S.sid=Math.random().toString(36).slice(2)+Date.now().toString(36));
+const load=(t,u,x)=>new Promise((ok,no)=>{const e=document.createElement(t);if(t==='link'){e.rel='stylesheet';e.href=u}else e.src=u;e.onload=ok;e.onerror=no;Object.assign(e,x);document.head.append(e)});
+
+// ---- map: Google Maps when GOOGLE_BROWSER_KEY is set, otherwise OpenStreetMap (Leaflet)
+const M={mk:{},async init(){
+ if(CFG.gkey){await new Promise((ok,no)=>{window.gmReady=ok;load('script','https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(CFG.gkey)+'&callback=gmReady').catch(no)});this.g=1;
+  this.m=new google.maps.Map($('#map'),{center:{lat:12.9716,lng:77.5946},zoom:12,disableDefaultUI:true,clickableIcons:false,gestureHandling:'greedy'});
+  this.m.addListener('click',e=>onMap([e.latLng.lat(),e.latLng.lng()]))}
+ else{await load('link','https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css');await load('script','https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js');
+  this.m=L.map('map',{zoomControl:false}).setView([12.9716,77.5946],12);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(this.m);
+  this.m.on('click',e=>onMap([e.latlng.lat,e.latlng.lng]))}},
+ rm(o){if(o)this.g?o.setMap(null):o.remove()},
+ pin(k,ll,col){this.rm(this.mk[k]);delete this.mk[k];if(!ll||!this.m)return;
+  this.mk[k]=this.g?new google.maps.Marker({map:this.m,position:{lat:ll[0],lng:ll[1]},icon:{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:col,fillOpacity:1,strokeColor:'#fff',strokeWeight:2}}):L.circleMarker(ll,{radius:9,color:'#fff',weight:2,fillColor:col,fillOpacity:1}).addTo(this.m)},
+ line(p){if(!this.m)return;this.rm(this.ln);this.ln=null;if(!p)return;
+  this.ln=this.g?new google.maps.Polyline({map:this.m,path:p.map(a=>({lat:a[0],lng:a[1]})),strokeColor:'#111',strokeWeight:5}):L.polyline(p,{color:'#111',weight:5}).addTo(this.m)},
+ fit(pts){if(!this.m||!pts.length)return;if(this.g){const b=new google.maps.LatLngBounds();pts.forEach(a=>b.extend({lat:a[0],lng:a[1]}));this.m.fitBounds(b,50)}else this.m.fitBounds(pts,{padding:[40,40]})}};
+async function onMap(ll){if(S.tab==='me'||(S.tab==='ride'&&S.st&&S.st.active))return;const k=S.focus;try{const d=await api('/places/reverse?lat='+ll[0]+'&lng='+ll[1]);S[k]={n:d.n,ll:d.ll};S.q=null;render(1)}catch(e){toast(e.message)}}
+function draw(){const b=S.st&&S.st.active,pts=[];
+ if(S.tab==='ride'&&b){M.pin('a',b.pk.ll,'#16a34a');M.pin('b',b.dr.ll,'#dc2626');M.pin('v',b.pos,'#2563eb');M.line(b.poly?dec(b.poly):null);pts.push(b.pk.ll,b.dr.ll);b.pos&&pts.push(b.pos)}
+ else{const a=S.tab==='drive'?S.o:S.pk,z=S.tab==='drive'?S.d:S.dr;M.pin('a',a&&a.ll,'#16a34a');M.pin('b',z&&z.ll,'#dc2626');M.pin('v');
+  const p=S.tab==='ride'&&S.q&&S.q.route.poly;M.line(p?dec(p):null);a&&pts.push(a.ll);z&&pts.push(z.ll)}
+ const key=pts.join();if(key!==S.fk){S.fk=key;M.fit(pts)}}
+
+// ---- views
+const F=(k,l)=>`<div><input data-k="${k}" placeholder="${l}" value="${esc(S[k]&&S[k].n)}" autocomplete="off"><div class="ac" id="a_${k}"></div></div>`;
+const NAMES={requested:'Waiting for the driver to accept…',accepted:'Driver is on the way',ongoing:'Trip in progress'};
+function rideV(){const b=S.st.active,l=S.st.last;
+ if(b)return `<h3>${NAMES[b.st]||b.st}</h3><div class="card"><b>${esc(b.driver&&b.driver.name)}</b><small>${esc(b.driver&&b.driver.veh)} · ${esc(b.driver&&b.driver.plate)}</small>
+  <p>${esc(b.pk.n)} → ${esc(b.dr.n)}<br>Fare ₹${b.fare} · ETA <span id="eta">${b.eta}</span> min</p>${['requested','accepted'].includes(b.st)?`<small>Tell the driver this PIN to start</small><div class="pin">${esc(b.pin)}</div>`:''}</div>
+  <small>${esc((b.log||[]).slice(-1)[0])}</small>${['accepted','ongoing'].includes(b.st)?`<div id="chat">${chatH(b)}</div><input id="ct" placeholder="Message driver"><button class="s" data-a="send">Send</button>`:''}
+  <div>${['requested','accepted'].includes(b.st)?`<button class="s" data-a="cancel" data-v="${b.id}">Cancel ride</button>`:''}<button class="s" style="border-color:#dc2626;color:#dc2626" data-a="sos">SOS</button></div>`;
+ if(l&&S.skip!==l.id)return `<h3>Trip complete 🎉</h3><div class="card"><b>₹${l.fare}</b><small>+${l.gp} NammaGreen points</small></div><p>Rate your driver</p>${[1,2,3,4,5].map(n=>`<button class="s" data-a="rate" data-v="${l.id}|${n}">${n}★</button>`).join('')}<button class="l" data-a="skip" data-v="${l.id}">Skip</button>`;
+ if(S.q){const q=S.q,P=q.products;return `<h3>${q.route.dt} min · ${q.route.km} km</h3><small>${q.matches.length} carpool(s) nearby · saves ${q.co2} kg CO₂${q.q&&q.demand>q.supply?' · high demand':''}</small>
+  ${[['share','Poolup Share',P.share.price,P.share.save?`Save ₹${P.share.save}`:''],['go','Poolup Go',P.go.price,'Private car'],['ev','Poolup EV',P.ev.price,'Electric, private']].map(x=>`<div class="card" data-a="book" data-v="${x[0]}"><b>${x[1]} · ₹${x[2]}</b><small>${x[3]}</small></div>`).join('')}<button class="l" data-a="back">← Change trip</button>`}
+ return `<h3>Where to?</h3>${F('pk','Pickup')}<button class="l" data-a="locme">Use my location</button>${F('dr','Drop')}
+  <select id="seats"><option value="1">1 seat</option><option value="2">2 seats</option><option value="3">3 seats</option></select>${S.st.me.corp?'<label><input type="checkbox" id="col" style="width:auto"> Colleagues only</label>':''}
+  <button class="p" data-a="quote">See rides</button><small>Tip: tap the map to set the selected field.</small>`}
+const chatH=b=>(b.chat||[]).map(m=>`<div class="m ${m.w==='p'?'me':''}">${esc(m.t)}</div>`).join('');
+function driveV(){const h=S.st.host,r=h.rides.find(x=>['open','active'].includes(x.st));
+ if(!r)return `<h3>Offer a ride</h3>${F('o','Starting from')}${F('d','Going to')}<input id="veh" placeholder="Car (e.g. Swift)"><input id="plt" placeholder="Number plate"><input id="seat" type="number" min="1" max="6" value="3"><button class="p" data-a="publish">Publish ride</button><small>Earned ₹${h.earned} over ${h.trips} trips</small>`;
+ return `<h3>${esc(r.o.n)} → ${esc(r.d.n)}</h3><small>${r.seats} seat(s) left · ${esc(r.veh)}</small><button class="s" data-a="share">${S.wid?'Stop sharing GPS':'Share live GPS'}</button><button class="s" data-a="cancelride" data-v="${r.id}">Cancel ride</button>
+  ${r.requests.filter(x=>['requested','accepted','ongoing'].includes(x.st)).map(x=>`<div class="card"><b>${esc(x.pname)}</b> · ₹${x.fare}<small>${esc(x.pk.n)} → ${esc(x.dr.n)}</small>
+  ${x.st==='requested'?`<button class="s" data-a="respond" data-v="${x.id}|1">Accept</button><button class="s" data-a="respond" data-v="${x.id}|0">Decline</button>`:x.st==='accepted'?`<input id="pin_${x.id}" placeholder="Rider's PIN" inputmode="numeric" maxlength="4"><button class="s" data-a="start" data-v="${x.id}">Start trip</button>`:`<button class="s" data-a="complete" data-v="${x.id}">Complete trip</button>`}</div>`).join('')||'<p>No requests yet. Riders nearby will see your ride.</p>'}`}
+function meV(){const m=S.st.me;return `<h3>${esc(m.name)}</h3><small>${esc(m.phone)}${m.corp?' · '+esc(m.corp):''} · ${m.rating}★</small>
+ <div class="g"><div class="card c"><b>${m.pts}</b><small>${esc(m.level.name)}</small></div><div class="card c"><b>${m.rides}</b><small>rides</small></div><div class="card c"><b>₹${m.saved}</b><small>saved</small></div><div class="card c"><b>${m.co2} kg</b><small>CO₂ saved</small></div></div>
+ <h3>Emergency contacts</h3><small>${m.contacts.map(esc).join(', ')||'None yet'}</small><input id="ctn" placeholder="10-digit number" inputmode="numeric" maxlength="10"><button class="s" data-a="addct">Add contact</button>
+ ${m.corp?'':`<h3>Verify work email</h3><input id="em" placeholder="you@company.com"><button class="s" data-a="corpotp">Send code</button>${S.cotp?'<input id="ecd" placeholder="Code" inputmode="numeric"><button class="s" data-a="corpver">Verify</button>':''}`}
+ <button class="l" data-a="logout" style="margin-top:16px">Sign out</button>`}
+function render(force){const sh=$('#sheet');if(!S.st)return;if(!force&&sh.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
+ sh.innerHTML=({ride:rideV,drive:driveV,me:meV})[S.tab]();document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));draw()}
+
+// ---- actions
+const A={
+ async quote(){if(!S.pk||!S.dr)throw Error('Choose pickup and drop first.');S.seats=+$('#seats').value;S.col=!!($('#col')&&$('#col').checked);
+  S.q=await api('/quote',{pickup:S.pk,drop:S.dr,seats:S.seats,colleagues:S.col});render(1)},
+ back(){S.q=null;render(1)},
+ async book(p){await api('/bookings',{product:p,pickup:S.pk,drop:S.dr,seats:S.seats||1,colleagues:S.col});S.q=null;S.skip=0;await refresh(1)},
+ async cancel(id){await api('/bookings/'+id+'/cancel',{});await refresh(1)},
+ async rate(v){const[i,n]=v.split('|');await api('/bookings/'+i+'/rate',{n:+n});toast('Thanks for rating!');await refresh(1)},
+ skip(id){S.skip=id;render(1)},
+ async send(){const t=$('#ct').value.trim();if(!t)return;$('#ct').value='';await api('/chat',{bid:S.st.active.id,text:t})},
+ locme(){navigator.geolocation.getCurrentPosition(async p=>{const ll=[p.coords.latitude,p.coords.longitude];S.pk={n:'Current location',ll};try{const d=await api('/places/reverse?lat='+ll[0]+'&lng='+ll[1]);S.pk={n:d.n,ll:d.ll}}catch{}S.q=null;render(1)},()=>toast('Location permission needed.'),{enableHighAccuracy:true})},
+ async pick(v,t){const[k,...r]=v.split('|'),d=await api('/places/details?id='+encodeURIComponent(r.join('|'))+'&sid='+sid());S[k]={n:d.n,ll:d.ll};S.sid=0;render(1)},
+ async publish(){if(!S.o||!S.d)throw Error('Choose start and destination.');await api('/rides',{origin:S.o,destination:S.d,vehicle:$('#veh').value,plate:$('#plt').value,seats:+$('#seat').value});S.o=S.d=null;await refresh(1)},
+ async cancelride(id){await api('/rides/'+id+'/cancel',{});stopGps();await refresh(1)},
+ async respond(v){const[i,a]=v.split('|');await api('/bookings/'+i+'/respond',{accept:a==='1'});await refresh(1)},
+ async start(id){await api('/bookings/'+id+'/start',{pin:$('#pin_'+id).value});await refresh(1)},
+ async complete(id){await api('/bookings/'+id+'/complete',{});await refresh(1)},
+ share(){if(S.wid){stopGps()}else{S.wid=navigator.geolocation.watchPosition(p=>{const t=Date.now();if(t-(S.lt||0)<4000)return;S.lt=t;api('/driver/loc',{ll:[p.coords.latitude,p.coords.longitude]}).catch(()=>{})},()=>toast('Location unavailable.'),{enableHighAccuracy:true})}render(1)},
+ async addct(){const r=await api('/me/contacts',{phone:$('#ctn').value});S.st.me=r.me;render(1)},
+ async corpotp(){const r=await api('/corp/otp',{email:$('#em').value});S.cotp=1;toast(r.devCode?'Dev code: '+r.devCode:'Code sent.');render(1)},
+ async corpver(){const r=await api('/corp/verify',{code:$('#ecd').value});S.st.me=r.me;S.cotp=0;render(1)},
+ logout(){logout()},
+ sos(){const go=async ll=>{const r=await api('/sos',{ll});const m=$('#modal');m.hidden=0;m.innerHTML=`<div><h3>Get help</h3><a href="${esc(r.wa)}">Share location on WhatsApp</a>${r.contacts.map(c=>`<a href="${esc(c.link)}">WhatsApp ${esc(c.phone)}</a>`).join('')}<a href="tel:112" style="background:#dc2626">Call Police 112</a><button class="s" id="mc">Close</button></div>`;$('#mc').onclick=()=>m.hidden=1};
+  navigator.geolocation.getCurrentPosition(p=>go([p.coords.latitude,p.coords.longitude]).catch(e=>toast(e.message)),()=>go().catch(e=>toast(e.message)),{timeout:5000})}};
+function stopGps(){if(S.wid!=null)navigator.geolocation.clearWatch(S.wid);S.wid=null}
+$('#sheet').onclick=e=>{const t=e.target.closest('[data-a]');if(t)Promise.resolve().then(()=>A[t.dataset.a](t.dataset.v,t)).catch(x=>toast(x.message))};
+$('#sheet').oninput=e=>{const k=e.target.dataset.k;if(!k)return;S[k]=null;S.q=null;const v=e.target.value;clearTimeout(S.h);
+ S.h=setTimeout(async()=>{const box=$('#a_'+k);if(v.trim().length<2){box.innerHTML='';return}try{const r=await api('/places/autocomplete?q='+encodeURIComponent(v)+'&sid='+sid());
+  box.innerHTML=r.items.map(i=>`<div data-a="pick" data-v="${esc(k+'|'+i.id)}">${esc(i.main)}<small>${esc(i.sec||'')}</small></div>`).join('')}catch{}},250)};
+$('#sheet').onfocusin=e=>{if(e.target.dataset.k)S.focus=e.target.dataset.k};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;S.focus=S.tab==='drive'?'o':'pk';S.fk='';render(1)});
+
+// ---- data + live updates
+async function refresh(force){try{S.st=await api('/state');render(force)}catch(e){if(tok)toast(e.message)}}
+function live(){if(S.es)S.es.close();S.es=new EventSource('/api/stream?token='+encodeURIComponent(tok));
+ S.es.addEventListener('dirty',()=>refresh());
+ S.es.addEventListener('loc',e=>{const d=JSON.parse(e.data),b=S.st&&S.st.active;if(!b||b.id!==d.bid)return;Object.assign(b,{pos:d.pos,eta:d.eta,st:d.st});M.pin('v',b.pos,'#2563eb');const t=$('#eta');if(t)t.textContent=d.eta});
+ S.es.addEventListener('chat',e=>{const d=JSON.parse(e.data),b=S.st&&S.st.active;if(!b||b.id!==d.bid)return;(b.chat=b.chat||[]).push({w:d.w,t:d.t});const c=$('#chat');if(c)c.innerHTML=chatH(b)})}
+function logout(){localStorage.removeItem('pu_tok');tok='';S.st=null;if(S.es)S.es.close();stopGps();$('#app').hidden=1;$('#auth').hidden=0}
+async function enter(){$('#auth').hidden=1;$('#app').hidden=0;if(!M.m){try{await M.init()}catch{toast('Map failed to load. Check your connection or Google key.')}}await refresh(1);live()}
+$('#go1').onclick=async()=>{try{const r=await fetch('/api/auth/otp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#nm').value,phone:$('#ph').value})}),j=await r.json();if(!r.ok)throw Error(j.error);
+ $('#s1').hidden=1;$('#s2').hidden=0;$('#dev').textContent=j.devCode?'Dev mode: your code is '+j.devCode:'Enter the code we texted you.'}catch(e){toast(e.message)}};
+$('#go2').onclick=async()=>{try{const r=await fetch('/api/auth/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:$('#ph').value,code:$('#cd').value})}),j=await r.json();if(!r.ok)throw Error(j.error);
+ tok=j.token;localStorage.pu_tok=tok;enter()}catch(e){toast(e.message)}};
+(async()=>{try{CFG=await (await fetch('/api/config')).json()}catch{}if(tok)enter();else $('#auth').hidden=0;setInterval(()=>{if(tok)refresh()},12000)})();
+</script></body></html>

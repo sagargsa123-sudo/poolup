@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+
+// Your hosted server, e.g. https://poolup.onrender.com  (pass with -PSERVER_URL=... or env SERVER_URL)
+def serverUrl = (project.findProperty('SERVER_URL') ?: System.getenv('SERVER_URL') ?: 'https://YOUR-SERVER-URL').toString().replaceAll('/+$', '')
+
+android {
+    namespace 'com.poolup.live'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.poolup.live'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '2.0.0'
+        buildConfigField 'String', 'SERVER_URL', "\"${serverUrl}\""
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
